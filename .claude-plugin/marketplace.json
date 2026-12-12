@@ -1,0 +1,12 @@
+{
+  "name": "continuous-claude",
+  "owner": { "name": "Jubayer" },
+  "description": "Continuous Claude: pause Claude Code near the usage limit and resume after the reset.",
+  "plugins": [
+    {
+      "name": "continuous-claude",
+      "source": "./plugins/continuous-claude",
+      "description": "Pauses work at a usage threshold (default 95%), saves a checkpoint, and resumes after the limit resets."
+    }
+  ]
+}

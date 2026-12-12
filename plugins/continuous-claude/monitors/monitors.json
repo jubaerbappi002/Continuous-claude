@@ -1,0 +1,7 @@
+[
+  {
+    "name": "continuous-claude-resume",
+    "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/monitor.py\"",
+    "description": "Wakes this session when a Continuous Claude pause ends"
+  }
+]

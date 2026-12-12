@@ -1,0 +1,20 @@
+{
+  "description": "Continuous Claude: pause at the usage threshold, capture a checkpoint, resume after reset",
+  "hooks": {
+    "PreToolUse": [
+      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "pretooluse"], "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "stop"], "timeout": 10 } ] }
+    ],
+    "StopFailure": [
+      { "matcher": "rate_limit", "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "stopfailure"], "timeout": 10 } ] }
+    ],
+    "SessionStart": [
+      { "matcher": "startup|resume|compact", "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "sessionstart"], "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "userpromptsubmit"], "timeout": 10 } ] }
+    ]
+  }
+}

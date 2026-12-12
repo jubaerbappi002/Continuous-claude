@@ -1,0 +1,47 @@
+{
+  "name": "continuous-claude",
+  "displayName": "Continuous Claude",
+  "version": "1.0.0",
+  "description": "Pauses Claude Code cleanly when usage reaches a threshold (default 95%), saves a checkpoint, and resumes the work when the limit resets.",
+  "author": { "name": "Jubayer" },
+  "license": "MIT",
+  "keywords": ["usage", "rate-limit", "pause", "resume", "checkpoint"],
+  "userConfig": {
+    "threshold": {
+      "type": "number",
+      "title": "Pause threshold (%)",
+      "description": "Pause when the 5-hour or weekly usage reaches this percentage.",
+      "default": 95,
+      "min": 50,
+      "max": 100
+    },
+    "windows": {
+      "type": "string",
+      "title": "Limits to watch",
+      "description": "Comma-separated: five_hour, seven_day, spend_limit.",
+      "default": "five_hour,seven_day"
+    },
+    "resume_buffer_seconds": {
+      "type": "number",
+      "title": "Resume delay after reset (seconds)",
+      "description": "Wait this long after the reported reset time before resuming.",
+      "default": 120,
+      "min": 0,
+      "max": 3600
+    },
+    "block_prompts_while_paused": {
+      "type": "boolean",
+      "title": "Hold new prompts while paused",
+      "description": "Refuse prompts typed into a paused session. Continuous Claude's own commands always get through.",
+      "default": true
+    },
+    "unknown_reset_retry_minutes": {
+      "type": "number",
+      "title": "Retry after (minutes) when the reset time is unknown",
+      "description": "Used when the hard limit is hit and no reset time could be read.",
+      "default": 30,
+      "min": 5,
+      "max": 600
+    }
+  }
+}
