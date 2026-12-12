@@ -1,0 +1,58 @@
+name: Bug report
+description: Something didn't pause, resume or save the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Please remove anything private (paths, project names,
+        prompt text) from logs before you paste them.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Ran /continuous-claude:setup
+        2. Worked until the 5-hour limit reached 95%
+        3. ...
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version
+      description: Output of `claude --version`
+    validations:
+      required: true
+  - type: dropdown
+    id: plan
+    attributes:
+      label: How you sign in to Claude Code
+      options:
+        - Pro
+        - Max
+        - Ultra
+        - API key
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and Python version
+      placeholder: macOS 15, Python 3.12
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of /continuous-claude:status
+      render: text
+  - type: textarea
+    id: events
+    attributes:
+      label: Relevant lines from ~/.claude/continuous-claude/events.log
+      render: text

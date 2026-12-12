@@ -1,0 +1,45 @@
+name: Field report
+description: Tell us how a real pause and resume went, good or bad
+labels: [field report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Real-world results are the most useful thing you can send. A short "it worked" helps too.
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - Paused and resumed on its own
+        - Paused, but I had to resume by hand
+        - Didn't pause
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: window
+    attributes:
+      label: Which limit was it?
+      options:
+        - 5-hour
+        - Weekly
+        - Not sure
+  - type: dropdown
+    id: resumed-by
+    attributes:
+      label: How was the session resumed?
+      options:
+        - The window was open and woke up by itself
+        - I typed a prompt
+        - The watcher reopened it
+        - It wasn't resumed
+  - type: input
+    id: claude-version
+    attributes:
+      label: Claude Code version and OS
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Was the checkpoint useful? Did Claude pick up where it left off?

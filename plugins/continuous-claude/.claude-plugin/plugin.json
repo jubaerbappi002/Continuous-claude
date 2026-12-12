@@ -3,9 +3,19 @@
   "displayName": "Continuous Claude",
   "version": "1.0.0",
   "description": "Pauses Claude Code cleanly when usage reaches a threshold (default 95%), saves a checkpoint, and resumes the work when the limit resets.",
-  "author": { "name": "Jubayer" },
+  "author": {
+    "name": "Jubayer"
+  },
+  "homepage": "https://github.com/jubaerbappi002/Continuous-claude",
+  "repository": "https://github.com/jubaerbappi002/Continuous-claude",
   "license": "MIT",
-  "keywords": ["usage", "rate-limit", "pause", "resume", "checkpoint"],
+  "keywords": [
+    "usage",
+    "rate-limit",
+    "pause",
+    "resume",
+    "checkpoint"
+  ],
   "userConfig": {
     "threshold": {
       "type": "number",

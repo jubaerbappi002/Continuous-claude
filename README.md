@@ -1,253 +1,358 @@
 # Continuous Claude
 
-A Claude Code plugin that pauses Claude's work cleanly when your usage reaches a threshold
-(95% by default) and picks the work back up when the limit resets.
+[![Tests](https://github.com/jubaerbappi002/Continuous-claude/actions/workflows/tests.yml/badge.svg)](https://github.com/jubaerbappi002/Continuous-claude/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/jubaerbappi002/Continuous-claude/blob/main/LICENSE)
+![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-blue)
+![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 
-- **Pause:** at the threshold, every tool call is blocked, Claude writes a short checkpoint
-  (goal, done, in progress, next steps, files), and the turn ends.
-- **Wait:** new prompts in a paused session are held, and the status line shows
-  `PAUSED until …`.
-- **Resume:** when the reset time passes, an open session is woken in place. A watcher you
-  can run reopens sessions that were closed. Either way Claude gets its checkpoint back and
-  carries on.
+**A Claude Code plugin that stops work cleanly just before you hit your usage limit, and
+picks it back up on its own when the limit resets.**
 
-Requires Claude Code 2.1 or later (it was built and validated against 2.1.345) and Python 3.8+
-on your `PATH` as `python3`. It has no other dependencies.
+Long Claude Code sessions tend to die mid-task at the usage limit: an edit half applied, a
+test run never checked, and no note of what was next. Continuous Claude watches your 5-hour
+and weekly usage. At 95% (you can change this) it does three things:
+
+1. **Pauses.** Every tool call is blocked, in every session on the machine.
+2. **Checkpoints.** Claude writes a short note covering the goal, what's done, what's half
+   done, the next steps and the files touched. The plugin saves it outside your project.
+3. **Resumes.** When the limit resets, an open session wakes up and carries on from the
+   checkpoint. An optional watcher reopens sessions you closed.
+
+```text
+[Opus] | ctx 41% | 5h 96% | 7d 52% | PAUSED until today at 15:02
+```
+
+> **Status:** version 1.0.0. The scripts are covered by 24 automated tests that feed them
+> simulated Claude Code inputs. The plugin installs cleanly and its hooks run inside a real
+> Claude Code session. A full pause-and-resume cycle against a live model hasn't been run
+> yet. If you try it, please [report how it went](https://github.com/jubaerbappi002/Continuous-claude/issues/new/choose).
 
 ---
+
+## Contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+- [Usage](#usage)
+- [Configuration](#configuration)
+- [How it works](#how-it-works)
+- [The watcher](#the-watcher)
+- [Limitations](#limitations)
+- [Troubleshooting](#troubleshooting)
+- [Uninstall](#uninstall)
+- [Development](#development)
+
+## Requirements
+
+- **Claude Code** 2.1 or later. It was built and validated against 2.1.345.
+- **A Claude Pro, Max or Ultra login** for the 95% early pause. Claude Code only reports
+  plan usage to those accounts. With an API key, only the hard-limit fallback works (see
+  [Limitations](#limitations)).
+- **Python 3.8 or later**, available as `python3`. Only the standard library is used.
+- macOS or Linux. Windows should work if `python3` is on your `PATH`, but it isn't tested.
 
 ## Install
 
-1. Unzip `continuous-claude.zip` somewhere permanent, for example `~/plugins/continuous-claude`.
-2. Add it as a local marketplace and install the plugin:
+### From GitHub (recommended)
 
-   ```bash
-   claude plugin marketplace add ~/plugins/continuous-claude
-   claude plugin install continuous-claude@continuous-claude
-   ```
+In your terminal:
 
-   Or, inside Claude Code: `/plugin marketplace add ~/plugins/continuous-claude`, then
-   `/plugin install continuous-claude@continuous-claude`.
+```bash
+claude plugin marketplace add jubaerbappi002/Continuous-claude
+claude plugin install continuous-claude@continuous-claude
+```
 
-   To try it for one session without installing:
-   `claude --plugin-dir ~/plugins/continuous-claude/plugins/continuous-claude`.
-3. Start Claude Code and run **`/continuous-claude:setup`**. This points your status line at
-   Continuous Claude's bridge script, which is how it learns your usage (see
-   [How it works](#how-it-works)). If you already have a status line, it keeps showing: the
-   bridge passes the same input on to your command. A backup of your settings is saved as
-   `~/.claude/settings.json.continuous-claude.bak`.
-4. Optional: to also resume sessions whose window you closed, run the watcher in a spare
-   terminal (see [The watcher](#the-watcher)).
+Or inside Claude Code:
 
-Check it any time with **`/continuous-claude:status`**.
+```text
+/plugin marketplace add jubaerbappi002/Continuous-claude
+/plugin install continuous-claude@continuous-claude
+```
 
-### Commands
+### From a local copy
+
+Clone the repo or download it as a ZIP, then point Claude Code at the folder:
+
+```bash
+git clone https://github.com/jubaerbappi002/Continuous-claude.git
+claude plugin marketplace add ./Continuous-claude
+claude plugin install continuous-claude@continuous-claude
+```
+
+To try it for a single session without installing anything:
+
+```bash
+claude --plugin-dir ./Continuous-claude/plugins/continuous-claude
+```
+
+### Finish setup (needed for the 95% pause)
+
+Start Claude Code and run:
+
+```text
+/continuous-claude:setup
+```
+
+This points your status line at Continuous Claude's bridge script, which is how the plugin
+learns your usage (see [why](#where-the-usage-number-comes-from)). If you already have a
+status line, it keeps showing, because the bridge passes the same input on to your command.
+Your settings file is backed up next to itself as `settings.json.continuous-claude.bak` first.
+
+Check that everything is in place:
+
+```text
+/continuous-claude:status
+```
+
+Usage appears after the first reply in a session.
+
+## Usage
+
+Most of the time there's nothing to do. Work as normal, and the plugin steps in only when a
+limit gets close.
 
 | Command | What it does |
 | - | - |
-| `/continuous-claude:setup` | Installs the status line bridge |
-| `/continuous-claude:status` | Shows recorded usage, the pause, and paused sessions |
-| `/continuous-claude:resume-now` | Ends a pause early, for example when you have extra usage |
-| `/continuous-claude:watch` | Explains how to run the watcher |
+| `/continuous-claude:setup` | Installs the status line bridge (run once) |
+| `/continuous-claude:status` | Shows recorded usage, any pause, and paused sessions |
+| `/continuous-claude:resume-now` | Ends a pause early, for example when you've bought extra usage |
+| `/continuous-claude:watch` | Shows how to run the watcher for closed sessions |
 
-The same actions are available from a terminal through the control script:
+While a session is paused, new prompts are held with a message saying when the pause ends.
+The plugin's own commands always get through.
+
+Everything is also available from a terminal, run from the plugin folder:
 
 ```bash
-python3 <plugin>/scripts/ccctl.py status | setup | uninstall | pause [--minutes N] | resume-now | show SESSION_ID | watch | forget
+python3 scripts/ccctl.py status
+python3 scripts/ccctl.py pause --minutes 30   # pause by hand
+python3 scripts/ccctl.py resume-now
+python3 scripts/ccctl.py show <session-id>    # print a checkpoint
+python3 scripts/ccctl.py forget               # clear all pause state
+python3 scripts/ccctl.py watch
+python3 scripts/ccctl.py uninstall            # restore your original status line
 ```
-
-`<plugin>` is the `plugins/continuous-claude` folder.
-
----
 
 ## Configuration
 
-Claude Code asks for these when you enable the plugin, and you can change them later with
-`/plugin configure continuous-claude@continuous-claude` (or in `/config`). Every option has a
-default, so you can leave them all unset.
+Claude Code asks for these when you enable the plugin, and you can change them later in
+`/plugin`. Each one has a default, so you can leave them all unset.
 
 | Option | Default | Meaning |
 | - | - | - |
-| `threshold` | `95` | Pause when a watched limit reaches this percentage |
-| `windows` | `five_hour,seven_day` | Limits to watch: `five_hour`, `seven_day`, and `spend_limit` (spend limits set by a Claude apps gateway) |
-| `resume_buffer_seconds` | `120` | Wait this long after the reported reset before resuming |
-| `block_prompts_while_paused` | `true` | Hold prompts typed into a paused session. `/continuous-claude:*` commands always get through |
+| `threshold` | `95` | Pause when a watched limit reaches this percentage (50 to 100) |
+| `windows` | `five_hour,seven_day` | Limits to watch: `five_hour`, `seven_day`, `spend_limit` |
+| `resume_buffer_seconds` | `120` | How long to wait after the reported reset before resuming |
+| `block_prompts_while_paused` | `true` | Hold prompts typed into a paused session |
 | `unknown_reset_retry_minutes` | `30` | When the hard limit is hit and no reset time can be read, try again after this long |
 
-Values can also be set in `~/.claude/continuous-claude/config.json` (same keys) or with
-environment variables such as `CONTINUOUS_CLAUDE_THRESHOLD=90`. The order is: environment
-variable, then plugin option, then `config.json`, then the default.
-
-State lives in `~/.claude/continuous-claude/` (or `$CLAUDE_CONFIG_DIR/continuous-claude/`, or
-`$CONTINUOUS_CLAUDE_HOME`):
-
-| File | Contents |
-| - | - |
-| `usage.json` | The latest usage snapshot from the status line |
-| `pause.json` | The current pause and the sessions it paused |
-| `checkpoints/<session>.md` | Each paused session's checkpoint |
-| `events.log` | One line per pause, checkpoint and resume |
-| `resume-<session>.log` | Output of sessions the watcher resumed headless |
-| `bin/` | The status line bridge (copied here so plugin updates don't break it) |
-
----
+You can also set them in `~/.claude/continuous-claude/config.json` (same keys), or with
+environment variables such as `CONTINUOUS_CLAUDE_THRESHOLD=90`. When a value is set in more
+than one place, the order is: environment variable, then plugin option, then `config.json`,
+then the default.
 
 ## How it works
 
+```mermaid
+flowchart LR
+    SL["Status line<br/>(rate_limits JSON)"] -->|bridge saves| U[(usage.json)]
+    U --> PT{"PreToolUse:<br/>usage at threshold?"}
+    PT -->|no| RUN[Tool runs]
+    PT -->|yes| P[(pause.json)]
+    P --> DENY["Tool denied,<br/>checkpoint requested"]
+    DENY --> ST["Stop hook saves<br/>checkpoint"]
+    SF["StopFailure<br/>rate_limit"] --> P
+    P -->|reset passes| M["Session monitor<br/>wakes open session"]
+    P -->|reset + 90 s| W["Watcher reopens<br/>closed session"]
+    P -->|you type| UP["UserPromptSubmit<br/>adds checkpoint"]
+```
+
 ### Where the usage number comes from
 
-Claude Code reports your plan usage in one place only: the JSON it sends to the
-**status line** command. That JSON has `rate_limits.five_hour` and `rate_limits.seven_day`,
-each with `used_percentage` (0 to 100) and `resets_at` (Unix time). No hook receives it, and a
-plugin can't set your status line, which is why `/continuous-claude:setup` is a separate step.
+Claude Code reports plan usage in one place only: the JSON it sends to your **status line**
+command. That JSON includes `rate_limits.five_hour` and `rate_limits.seven_day`, each with
+`used_percentage` (0 to 100) and `resets_at` (Unix time). No hook receives this data, and a
+plugin can't set your status line for you, which is why `/continuous-claude:setup` is a
+separate step.
 
-The bridge (`statusline.py`) saves that block to `usage.json` each time the status line
-refreshes, which happens after every reply, then shows your own status line or a compact
-default such as `[Opus] | ctx 12% | 5h 81% | 7d 40% | cc>95%`.
+The bridge script (`statusline.py`) saves that block each time the status line refreshes,
+which happens after every reply. It then shows your own status line, or a compact default
+line.
 
-### Pausing at the threshold
+### Pausing
 
-A `PreToolUse` hook runs before every tool call, in every session and subagent. It reads
-`usage.json`. When a watched limit is at or over the threshold and its reset is still ahead,
-it starts a pause that lasts until that reset plus the buffer. Because the limit belongs to
-your account, the pause covers every Claude Code session on the machine.
+A `PreToolUse` hook runs before every tool call, in every session and subagent. When a
+watched limit is at or above the threshold and its reset is still in the future, the hook
+starts a pause that lasts until the reset plus the buffer. Usage limits belong to your
+account, so the pause covers every Claude Code session on the machine.
 
-While paused, the hook denies each tool call. The denial tells Claude why, when the limit
-resets, and asks for a checkpoint reply that starts with `CONTINUOUS-CLAUDE CHECKPOINT`. The
-only commands allowed through are the plugin's own control script, so `status` and
-`resume-now` still work.
+While paused, each tool call is denied with a message that says why, when the limit resets,
+and asks Claude for a checkpoint that starts with `CONTINUOUS-CLAUDE CHECKPOINT`. The plugin's
+own control script is the only command allowed through, so `status` and `resume-now` keep
+working.
 
-A `Stop` hook saves Claude's checkpoint reply to `checkpoints/<session>.md`. If Claude ends the
-turn without one, the hook asks once more, then saves whatever the last reply was. Nothing is
-written into your project.
+### Checkpoints
 
-### If the hard limit is hit first
+A `Stop` hook saves Claude's checkpoint reply to
+`~/.claude/continuous-claude/checkpoints/<session>.md`. If Claude ends the turn without one,
+the hook asks once more, then saves whatever the last reply was. Nothing is written into your
+project.
 
-A `StopFailure` hook with the `rate_limit` matcher covers the case where the limit is reached
-before the threshold check catches it, for example when the bridge isn't installed. It reads
-the reset time from the limit message where it can (formats like `resets 3pm` or
-`…|1738425600`), falls back to the last usage snapshot, and otherwise retries after
-`unknown_reset_retry_minutes`. That turn has already failed, so Claude can't write a
-checkpoint. The plugin saves a short note instead, and the conversation itself has the
-context.
+### Hitting the hard limit
+
+If the limit is reached before the threshold check catches it, for example because the
+bridge isn't installed or one huge reply jumped past 95%, a `StopFailure` hook on `rate_limit`
+takes over. It reads the reset time from the limit message where it can (formats like
+`resets 3pm` and `…|1738425600`), falls back to the last usage snapshot, and otherwise retries
+after `unknown_reset_retry_minutes`. That turn has already failed, so Claude can't write a
+checkpoint, but the conversation still holds the full context.
 
 ### Resuming
 
-When the pause ends, a paused session is claimed by exactly one of these, so it is never
+When the pause ends, each paused session is claimed by exactly one of these, so it is never
 resumed twice:
 
-1. **The session's own monitor (window still open).** The plugin starts a background monitor
-   in each interactive session. It stays silent until the pause ends, then prints one line,
-   which Claude Code delivers as a notification that wakes the idle session. Claude still has
-   its checkpoint in the conversation and continues. The monitor matches its own session by
-   id. If Claude Code doesn't expose the id, it matches by folder after a 45-second delay.
+1. **Its own monitor, if the window is still open.** The plugin runs a background monitor in
+   every interactive session. It stays silent until the pause ends, then prints one line.
+   Claude Code delivers that line as a notification, which wakes the idle session. The monitor
+   matches its own session by id. If Claude Code doesn't expose the id, it matches by folder,
+   after giving the session's own monitor a 45-second head start.
 2. **Your next prompt.** If you come back and type anything, the `UserPromptSubmit` hook adds
-   the checkpoint to that prompt's context.
-3. **The watcher (window closed).** See below. When it reopens a session, the `SessionStart`
-   hook adds the checkpoint as context.
+   the checkpoint to that prompt.
+3. **The watcher, if the window was closed.** See below. When it reopens a session, the
+   `SessionStart` hook adds the checkpoint as context.
 
-### The watcher
+### State files
 
-Run it in a terminal that stays open:
+Everything lives in `~/.claude/continuous-claude/`. That is `$CLAUDE_CONFIG_DIR/continuous-claude/`
+if you set `CLAUDE_CONFIG_DIR`, or `$CONTINUOUS_CLAUDE_HOME` if you set that.
+
+| File | Contents |
+| - | - |
+| `usage.json` | Latest usage snapshot from the status line |
+| `pause.json` | The current pause and the sessions it covers |
+| `checkpoints/<session>.md` | Each paused session's checkpoint |
+| `events.log` | One line per pause, checkpoint and resume |
+| `resume-<session>.log` | Output of sessions the watcher resumed in headless mode |
+| `bin/` | A copy of the status line bridge, so plugin updates don't break your status line |
+
+## The watcher
+
+Nothing inside Claude Code can start a process after the app has quit. To also resume
+sessions whose window you closed, run the watcher in a terminal that stays open. Run
+`/continuous-claude:watch` to get the exact command for your machine. It looks like this:
 
 ```bash
-python3 ~/plugins/continuous-claude/plugins/continuous-claude/scripts/ccctl.py watch
+python3 "<plugin folder>/scripts/ccctl.py" watch
 ```
 
-It waits for the pause to end, gives any open window 90 seconds to resume itself, then
-reopens each session nobody claimed, in the folder the session was started from:
+The watcher waits for the pause to end, gives open windows 90 seconds to resume their own
+sessions, then reopens each session nobody claimed, in the folder it was started from:
 
-- **One paused session, in a real terminal:** reopens it right there with
-  `claude --resume <id> "<resume prompt>"`, so you can watch and answer prompts.
-- **Otherwise:** runs each one headless with `claude -p --resume <id> "<resume prompt>"` and
-  writes the output to `resume-<id>.log`.
+- **One paused session, and the watcher is running in a real terminal:** it reopens the
+  session right there with `claude --resume <id> "<resume prompt>"`, so you can follow along.
+- **Otherwise:** it runs each session headless with `claude -p --resume <id> "<resume prompt>"`
+  and writes the output to `resume-<id>.log`.
 
 | Option | Meaning |
 | - | - |
-| `--mode auto\|interactive\|headless\|print` | Pick the behaviour above; `print` only shows the command to run |
+| `--mode auto\|interactive\|headless\|print` | Choose the behaviour above; `print` only shows the command |
 | `--once` | Exit after one resume round |
 | `--grace SECONDS` | Head start for open windows (default 90) |
 | `--session ID` | Only resume this session (repeatable) |
 | `--dry-run` | Print what it would run |
-| `-- <claude flags>` | Extra flags for `claude`, e.g. `-- --permission-mode acceptEdits` |
+| `-- <claude flags>` | Extra flags for `claude`, such as `-- --permission-mode acceptEdits` |
 
-To keep it running unattended: `nohup python3 …/ccctl.py watch --mode headless &` on macOS or
-Linux, or a Task Scheduler entry on Windows.
+To leave it running unattended, use `nohup python3 "<plugin folder>/scripts/ccctl.py" watch --mode headless &`
+on macOS or Linux.
 
----
+## Limitations
 
-## Limits
+Read these before relying on the plugin:
 
-These are worth knowing before you rely on it:
+- **The 95% pause needs a Claude subscription and an interactive session.** Claude Code sends
+  `rate_limits` to the status line only for Pro, Max and Ultra logins, and only after the
+  first reply of a session. API-key users and headless `claude -p` runs don't get it, so for
+  them only the hard-limit fallback applies.
+- **It can overshoot.** Usage is updated after each reply, so a single very large reply can
+  go from below the threshold to past it. The 95% default leaves room for that and for the
+  checkpoint reply. Lower the threshold if you run very long turns.
+- **Checkpoints depend on Claude following the request.** The hooks block tools, ask for a
+  checkpoint and save the last reply either way. After a hard-limit stop there's no
+  checkpoint, only the conversation itself.
+- **Waking an open session relies on plugin monitors**, which Claude Code marks as
+  experimental and runs only in interactive sessions. If your version doesn't start them, the
+  session stays paused until you type a prompt or the watcher reopens it.
+- **Closed sessions resume only while the watcher is running.**
+- **Headless resumes can't ask for permission.** A tool that needs approval is refused unless
+  your settings, or flags passed after `--`, allow it.
+- **One machine only.** The pause covers every session on this computer. Sessions on other
+  computers under the same account don't see it.
+- **`resume-now` doesn't raise your real limit.** If the limit hasn't actually reset, the next
+  request fails with Claude Code's own rate-limit error, and Continuous Claude pauses again.
+- **Reading the reset time from a limit message is best effort.** If Claude Code changes the
+  wording, the plugin falls back to the usage snapshot or the retry interval.
+- **Not yet run end to end against a live model.** See the status note at the top.
+- `claude plugin validate` warns that the name reads like one of Anthropic's own plugins.
+  This is an independent project, not affiliated with or endorsed by Anthropic.
 
-- **The 95% signal needs a Claude subscription and an interactive session.** Claude Code only
-  sends `rate_limits` to the status line for Pro, Max and Ultra logins (or behind a Claude apps
-  gateway with a spend limit), and only after the first reply in a session. API-key users and
-  headless `claude -p` runs don't get it, so for them only the hard-limit path works.
-- **It can overshoot a little.** Usage updates after each reply, so one very large reply can
-  carry usage from below the threshold to past it. The default of 95% leaves room for that and
-  for the checkpoint reply. Lower the threshold if you run very long single turns.
-- **The checkpoint depends on Claude following the request.** The hooks block tools and ask for
-  it, and save the last reply either way. After a hard-limit stop there is no checkpoint, only
-  the conversation.
-- **Waking an open session uses plugin monitors, which Claude Code marks as experimental** and
-  runs only in interactive sessions. If your version doesn't start them, the session stays
-  paused until you type a prompt or the watcher reopens it.
-- **Closed sessions only resume if the watcher is running.** Nothing inside Claude Code can
-  start a new process after the app exits.
-- **Headless resumes can't stop to ask for permission.** Tools that need approval are refused
-  unless your settings or the `-- --permission-mode …` flags allow them.
-- **One machine only.** The pause covers every session on this computer. Sessions on another
-  computer under the same account don't see it.
-- **`resume-now` doesn't raise your real limit.** If the limit hasn't reset, the next request
-  fails with Claude Code's own rate-limit error and Continuous Claude pauses again.
-- **Reading the reset time from a limit message is best effort.** If the format changes, it
-  falls back to the usage snapshot or the retry interval.
-- **Tested on Linux.** It uses only the Python standard library and avoids shell features, so
-  it should work on macOS and Windows, but those weren't tested. On Windows, a `python3` command
-  must be on `PATH`, because the hooks call `python3` directly.
-- `claude plugin validate` warns that the name "continuous-claude" reads like one of
-  Anthropic's own plugins. It still installs and runs. Rename it if you plan to publish it.
+## Troubleshooting
 
----
+| Symptom | What to check |
+| - | - |
+| `status` says nothing has been recorded yet | Run `/continuous-claude:setup`, send one message, then check again. API-key logins never report usage. |
+| `status` says the bridge isn't installed | Something else replaced the `statusLine` setting. Run setup again. |
+| A session stayed paused after the reset | Type any prompt, or run `/continuous-claude:resume-now`. Plugin monitors may be off in your Claude Code version. |
+| A pause started that you didn't expect | Run `/continuous-claude:status` to see which limit triggered it, then raise `threshold` or narrow `windows`. |
+| Hooks seem to do nothing | Make sure `python3 --version` works in the shell Claude Code uses. |
+
+`~/.claude/continuous-claude/events.log` records every pause, checkpoint, resume and error.
 
 ## Uninstall
 
 ```bash
-python3 <plugin>/scripts/ccctl.py uninstall    # puts your original status line back
+python3 "<plugin folder>/scripts/ccctl.py" uninstall   # restore your original status line
 claude plugin uninstall continuous-claude@continuous-claude
-rm -rf ~/.claude/continuous-claude             # optional: state and checkpoints
+claude plugin marketplace remove continuous-claude
+rm -rf ~/.claude/continuous-claude                     # optional: state and checkpoints
 ```
 
-## Tests
+## Development
+
+```text
+.
+├── .claude-plugin/marketplace.json     marketplace listing (lets `marketplace add` work)
+├── .github/                            CI workflow and issue templates
+├── plugins/continuous-claude/
+│   ├── .claude-plugin/plugin.json      manifest and user options
+│   ├── hooks/hooks.json                PreToolUse, Stop, StopFailure, SessionStart, UserPromptSubmit
+│   ├── monitors/monitors.json          per-session resume monitor
+│   ├── skills/                         continuous-claude, setup, status, resume-now, watch
+│   └── scripts/
+│       ├── cc_common.py                shared state, config and parsing
+│       ├── hook.py                     all hook handlers
+│       ├── statusline.py               status line bridge
+│       ├── monitor.py                  in-session wake-up
+│       └── ccctl.py                    control script and watcher
+└── tests/test_continuous_claude.py
+```
+
+Run the tests (standard library only, no setup):
 
 ```bash
 python3 tests/test_continuous_claude.py -v
 ```
 
-24 tests run every script as Claude Code would, with simulated status line and hook inputs:
-threshold detection for both windows, stale windows, prompt holding, checkpoint capture,
-hard-limit parsing, monitor wake-up and folder matching, the watcher's grace period and
-headless resume, re-pausing after a resume, status line setup and uninstall, and fail-open
-behaviour on bad input.
+The tests run every script the way Claude Code would, with simulated status line and hook
+inputs. They cover threshold detection for both windows, stale windows, prompt holding,
+checkpoint capture, hard-limit parsing, monitor wake-up and folder matching, the watcher's
+grace period and headless resume, re-pausing after a resume, status line setup and
+uninstall, and fail-open behaviour on bad input. CI runs them on Linux and macOS across
+Python 3.8 to 3.13, and also runs `claude plugin validate`.
 
-## Files
+Contributions are welcome. See [CONTRIBUTING.md](https://github.com/jubaerbappi002/Continuous-claude/blob/main/CONTRIBUTING.md) and the
+[changelog](https://github.com/jubaerbappi002/Continuous-claude/blob/main/CHANGELOG.md).
 
-```
-continuous-claude/
-├── .claude-plugin/marketplace.json      local marketplace listing the plugin
-├── README.md
-├── tests/test_continuous_claude.py
-└── plugins/continuous-claude/
-    ├── .claude-plugin/plugin.json       manifest and options
-    ├── hooks/hooks.json                 PreToolUse, Stop, StopFailure, SessionStart, UserPromptSubmit
-    ├── monitors/monitors.json           per-session resume monitor
-    ├── skills/                          continuous-claude (how to checkpoint and resume),
-    │                                    setup, status, resume-now, watch
-    └── scripts/
-        ├── cc_common.py                 shared state, config and parsing
-        ├── hook.py                      all hook handlers
-        ├── statusline.py                status line bridge
-        ├── monitor.py                   in-session wake-up
-        └── ccctl.py                     control script and watcher
-```
+## License
+
+[MIT](https://github.com/jubaerbappi002/Continuous-claude/blob/main/LICENSE) © 2026 Jubayer
