@@ -6,6 +6,17 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
+### Fixed
+
+- The threshold pause never triggered in the VS Code extension, which doesn't run status lines.
+  The `PreToolUse` hook now also reads Claude Code's own usage cache, and refreshes it with
+  `claude -p /usage` (no model call) when it's over a minute old.
+- On Windows, `setup` wrote a status line command whose backslashes Git Bash removed, so usage
+  was never recorded. Run setup again to replace it.
+- Weekly limit messages with a date ("resets Dec 18, 7pm") are now understood.
+
 ### Added
 
 - GitHub Actions workflow that runs the tests on Linux and macOS (Python 3.8 to 3.13) and
@@ -36,5 +47,6 @@ All notable changes to this project are listed here. The format follows
 - Plugin options for threshold, watched windows, resume buffer, prompt holding and retry time.
 - 24 automated tests using simulated Claude Code inputs.
 
-[Unreleased]: https://github.com/jubaerbappi002/Continuous-claude/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/jubaerbappi002/Continuous-claude/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/jubaerbappi002/Continuous-claude/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/jubaerbappi002/Continuous-claude/releases/tag/v1.0.0

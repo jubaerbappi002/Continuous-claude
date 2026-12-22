@@ -1,7 +1,7 @@
 {
   "name": "continuous-claude",
   "displayName": "Continuous Claude",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Pauses Claude Code cleanly when usage reaches a threshold (default 95%), saves a checkpoint, and resumes the work when the limit resets.",
   "author": {
     "name": "Jubayer"

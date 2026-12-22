@@ -2,7 +2,7 @@
   "description": "Continuous Claude: pause at the usage threshold, capture a checkpoint, resume after reset",
   "hooks": {
     "PreToolUse": [
-      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "pretooluse"], "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "pretooluse"], "timeout": 20 } ] }
     ],
     "Stop": [
       { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "stop"], "timeout": 10 } ] }

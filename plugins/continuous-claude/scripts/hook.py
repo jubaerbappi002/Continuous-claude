@@ -59,7 +59,7 @@ def checkpoint_request(pause, cfg):
 
 
 def guess_reset_from_snapshot(cfg, now):
-    snap = cc.read_json(cc.path("usage.json")) or {}
+    snap = cc.current_usage() or {}
     best = None
     for name in cfg["windows"]:
         w = (snap.get("rate_limits") or {}).get(name) or {}
@@ -80,6 +80,11 @@ def on_pretooluse(inp, cfg):
     now = time.time()
     pause = cc.load_pause()
     if not cc.pause_active(pause, now):
+        try:
+            cc.refresh_usage(inp.get("session_id"))
+        except Exception as e:  # still check the last known reading
+            cc.log_event("ERROR usage refresh: %r" % (e,))
+        now = time.time()
         hits = cc.evaluate_usage(cfg, now)
         if not hits:
             return
@@ -216,8 +221,8 @@ HANDLERS = {
 def main():
     event = (sys.argv[1] if len(sys.argv) > 1 else "").lower()
     handler = HANDLERS.get(event)
-    if not handler:
-        return 0
+    if not handler or os.environ.get("CONTINUOUS_CLAUDE_REFRESHING"):
+        return 0  # the refresh starts Claude Code, which must not run these hooks
     inp = cc.read_stdin_json()
     try:
         handler(inp, cc.load_config())

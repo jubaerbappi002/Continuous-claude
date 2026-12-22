@@ -18,12 +18,22 @@ Files in it:
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 CHECKPOINT_MARKER = "CONTINUOUS-CLAUDE CHECKPOINT"
+
+# Claude Code refetches its own usage cache at most about once a minute, so
+# asking more often gains nothing.
+REFRESH_SECONDS = 60
+# Give up on a refresh after this long. Must stay below the hook timeout.
+REFRESH_TIMEOUT = 8.0
+# Two snapshots further apart than this aren't merged; the older is dropped.
+MERGE_SECONDS = 15 * 60
 
 DEFAULTS = {
     # Pause when any watched window reaches this percentage.
@@ -252,15 +262,169 @@ def save_usage_snapshot(statusline_input):
     return True
 
 
+def _iso_to_epoch(value):
+    """Epoch seconds from an ISO 8601 string (or a number). None if unreadable."""
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        # Python 3.8 accepts neither "Z" nor arbitrary fractional digits.
+        text = re.sub(r"\.\d+", "", str(value).strip()).replace("Z", "+00:00")
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def claude_state_path():
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~")
+    return os.path.join(base, ".claude.json")
+
+
+def read_cached_usage(claude_state=None):
+    """Usage that Claude Code cached itself, in usage.json's format, or None.
+
+    Unlike the status line, this exists in every app, VS Code included.
+    """
+    state = claude_state if claude_state is not None else read_json(claude_state_path())
+    if not isinstance(state, dict):
+        return None
+    cached = state.get("cachedUsageUtilization")
+    if not isinstance(cached, dict) or not isinstance(cached.get("utilization"), dict):
+        return None
+    account = (state.get("oauthAccount") or {}).get("accountUuid")
+    if cached.get("accountUuid") != account:
+        return None  # left over from another login
+    limits = {}
+    for name, w in cached["utilization"].items():
+        if isinstance(w, dict) and w.get("utilization") is not None:
+            limits[name] = {"used_percentage": w["utilization"],
+                            "resets_at": _iso_to_epoch(w.get("resets_at"))}
+    try:
+        updated_at = float(cached.get("fetchedAtMs") or 0) / 1000
+    except (TypeError, ValueError):
+        return None
+    return {"updated_at": updated_at, "rate_limits": limits} if limits else None
+
+
+def current_usage():
+    """Combine the status line snapshot with Claude Code's cache, or None.
+
+    Usage only rises within a window, so for the same window the higher
+    reading is the later one; otherwise the window that resets later is newer.
+    """
+    snaps = [s for s in (read_json(path("usage.json")), read_cached_usage()) if s]
+    if not snaps:
+        return None
+    newest = max(float(s.get("updated_at") or 0) for s in snaps)
+    merged = {}
+    for s in snaps:
+        if newest - float(s.get("updated_at") or 0) > MERGE_SECONDS:
+            continue
+        for name, w in (s.get("rate_limits") or {}).items():
+            if not isinstance(w, dict):
+                continue
+            try:
+                used, reset = float(w.get("used_percentage")), float(w.get("resets_at") or 0)
+            except (TypeError, ValueError):
+                continue
+            old = merged.get(name)
+            if old:
+                old_reset = float(old["resets_at"] or 0)
+                if abs(reset - old_reset) < 600:
+                    if used <= float(old["used_percentage"]):
+                        continue
+                elif reset < old_reset:
+                    continue
+            merged[name] = w
+    return {"updated_at": newest, "rate_limits": merged}
+
+
+def _claude_command():
+    for exe in (os.environ.get("CONTINUOUS_CLAUDE_BIN"), os.environ.get("CLAUDE_CODE_EXECPATH")):
+        if exe and os.path.isfile(exe):
+            return exe
+    return shutil.which("claude")
+
+
+def _stop_tree(proc):
+    """Kill a refresh that hung, with the children a .cmd launcher leaves behind."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        proc.kill()
+    proc.wait(timeout=2)
+
+
+def refresh_usage(session_id=None):
+    """Bring Claude Code's usage cache up to date if it's stale.
+
+    Runs `claude -p /usage`, a local command that makes no model call. One
+    process per minute does this; the others carry on with the last reading.
+    """
+    now = time.time()
+    state = read_json(claude_state_path())
+    if not isinstance(state, dict) or not state.get("oauthAccount"):
+        return  # no subscription login, so there's no plan usage to fetch
+    cached = read_cached_usage(state)
+    if cached and now - cached["updated_at"] < REFRESH_SECONDS:
+        return
+    # Only this session's own status line proves its reading is recent: another
+    # window can redraw an old number at any time.
+    snap = read_json(path("usage.json")) or {}
+    if (session_id and snap.get("session_id") == session_id
+            and now - float(snap.get("updated_at") or 0) < REFRESH_SECONDS):
+        return
+    exe = _claude_command()
+    if not exe:
+        return
+    stamp = path("refresh.stamp")
+    with Lock("refresh.lock"):
+        try:
+            if now - os.path.getmtime(stamp) < REFRESH_SECONDS:
+                return
+        except OSError:
+            pass
+        with open(stamp, "w"):
+            pass
+        os.utime(stamp, None)
+
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+                        "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MESSAGING_SOCKET",
+                        "CLAUDE_CODE_MESSAGING_TOKEN")}
+    env["CONTINUOUS_CLAUDE_REFRESHING"] = "1"
+    # The budget cap is a backstop in case /usage ever stops being a local command.
+    argv = [exe, "-p", "/usage", "--no-session-persistence", "--max-budget-usd", "0.01",
+            "--strict-mcp-config", "--settings", '{"disableAllHooks":true}']
+    timeout = float(os.environ.get("CONTINUOUS_CLAUDE_REFRESH_TIMEOUT") or REFRESH_TIMEOUT)
+    proc = subprocess.Popen(argv, cwd=state_dir(), env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        rc = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _stop_tree(proc)
+        rc = "timeout"
+    if rc != 0:
+        log_event("ERROR usage refresh: %s" % rc)
+
+
 def evaluate_usage(cfg, now=None):
-    """Return the windows at or over the threshold, from the latest snapshot.
+    """Return the windows at or over the threshold, from the latest reading.
 
     Each entry is {"window", "used_percentage", "resets_at"}. A window whose
     reset time has already passed is ignored, because its percentage is
     from the previous window.
     """
     now = now or time.time()
-    snap = read_json(path("usage.json"))
+    snap = current_usage()
     if not snap:
         return []
     if now - float(snap.get("updated_at") or 0) > cfg["max_snapshot_age_minutes"] * 60:
@@ -424,12 +588,26 @@ def read_checkpoint(session_id):
 _EPOCH_RE = re.compile(r"\|(\d{10})\b")
 _CLOCK_RE = re.compile(
     r"reset[s]?\s*(?:at\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.IGNORECASE)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_DATE_RE = re.compile(
+    r"resets?\s+(?:at\s+|on\s+)?(%s)[a-z]*\s+(\d{1,2}),?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?"
+    % "|".join(_MONTHS), re.IGNORECASE)
+
+
+def _hour24(hour, ampm):
+    ampm = (ampm or "").lower()
+    if ampm == "pm" and hour < 12:
+        return hour + 12
+    if ampm == "am" and hour == 12:
+        return 0
+    return hour
 
 
 def parse_reset_time(text, now=None):
     """Best-effort reset time from a limit message. Returns epoch seconds or None.
 
-    Handles "...limit reached|1738425600" and "resets 3pm" / "reset at 15:30".
+    Handles "...limit reached|1738425600", "resets 3pm" / "reset at 15:30" and
+    the weekly limit's "resets Dec 18, 7pm".
     Clock times are read in local time and moved to the next day if past.
     """
     if not text:
@@ -440,15 +618,22 @@ def parse_reset_time(text, now=None):
         ts = float(m.group(1))
         if ts > now:
             return ts
+    m = _DATE_RE.search(text)
+    if m:
+        base = datetime.fromtimestamp(now)
+        try:
+            cand = datetime(base.year, _MONTHS.index(m.group(1).lower()) + 1, int(m.group(2)),
+                            _hour24(int(m.group(3)), m.group(5)), int(m.group(4) or 0))
+            if cand.timestamp() <= now:
+                cand = cand.replace(year=base.year + 1)
+            # Limits reset within days, so a far-off date was misread.
+            return cand.timestamp() if cand.timestamp() - now < 40 * 86400 else None
+        except ValueError:
+            return None
     m = _CLOCK_RE.search(text)
     if m:
-        hour = int(m.group(1))
+        hour = _hour24(int(m.group(1)), m.group(3))
         minute = int(m.group(2) or 0)
-        ampm = (m.group(3) or "").lower()
-        if ampm == "pm" and hour < 12:
-            hour += 12
-        if ampm == "am" and hour == 12:
-            hour = 0
         if 0 <= hour < 24 and 0 <= minute < 60:
             base = datetime.fromtimestamp(now)
             cand = base.replace(hour=hour, minute=minute, second=0, microsecond=0)

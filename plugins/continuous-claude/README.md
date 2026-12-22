@@ -22,7 +22,7 @@ and weekly usage. At 95% (you can change this) it does three things:
 [Opus] | ctx 41% | 5h 96% | 7d 52% | PAUSED until today at 15:02
 ```
 
-> **Status:** version 1.0.0. The scripts are covered by 24 automated tests that feed them
+> **Status:** version 1.1.0. The scripts are covered by 36 automated tests that feed them
 > simulated Claude Code inputs. The plugin installs cleanly and its hooks run inside a real
 > Claude Code session. A full pause-and-resume cycle against a live model hasn't been run
 > yet. If you try it, please [report how it went](https://github.com/jubaerbappi002/Continuous-claude/issues/new/choose).
@@ -85,18 +85,18 @@ To try it for a single session without installing anything:
 claude --plugin-dir ./Continuous-claude/plugins/continuous-claude
 ```
 
-### Finish setup (needed for the 95% pause)
+### Check it, and add the status line (optional)
 
-Start Claude Code and run:
+The pause works as soon as the plugin is enabled. To also show your usage in the terminal
+status line, start Claude Code and run:
 
 ```text
 /continuous-claude:setup
 ```
 
-This points your status line at Continuous Claude's bridge script, which is how the plugin
-learns your usage (see [why](#where-the-usage-number-comes-from)). If you already have a
-status line, it keeps showing, because the bridge passes the same input on to your command.
-Your settings file is backed up next to itself as `settings.json.continuous-claude.bak` first.
+If you already have a status line, it keeps showing, because the bridge passes the same input
+on to your command. Your settings file is backed up next to itself as
+`settings.json.continuous-claude.bak` first. The VS Code extension doesn't show status lines.
 
 Check that everything is in place:
 
@@ -104,7 +104,7 @@ Check that everything is in place:
 /continuous-claude:status
 ```
 
-Usage appears after the first reply in a session.
+It should list your current 5-hour and weekly usage.
 
 ## Usage
 
@@ -113,7 +113,7 @@ limit gets close.
 
 | Command | What it does |
 | - | - |
-| `/continuous-claude:setup` | Installs the status line bridge (run once) |
+| `/continuous-claude:setup` | Shows usage in the terminal status line (optional, run once) |
 | `/continuous-claude:status` | Shows recorded usage, any pause, and paused sessions |
 | `/continuous-claude:resume-now` | Ends a pause early, for example when you've bought extra usage |
 | `/continuous-claude:watch` | Shows how to run the watcher for closed sessions |
@@ -156,6 +156,7 @@ then the default.
 ```mermaid
 flowchart LR
     SL["Status line<br/>(rate_limits JSON)"] -->|bridge saves| U[(usage.json)]
+    CU["Claude Code's usage cache<br/>(refreshed with /usage)"] --> PT
     U --> PT{"PreToolUse:<br/>usage at threshold?"}
     PT -->|no| RUN[Tool runs]
     PT -->|yes| P[(pause.json)]
@@ -169,15 +170,16 @@ flowchart LR
 
 ### Where the usage number comes from
 
-Claude Code reports plan usage in one place only: the JSON it sends to your **status line**
-command. That JSON includes `rate_limits.five_hour` and `rate_limits.seven_day`, each with
-`used_percentage` (0 to 100) and `resets_at` (Unix time). No hook receives this data, and a
-plugin can't set your status line for you, which is why `/continuous-claude:setup` is a
-separate step.
+From two places, whichever is more current:
 
-The bridge script (`statusline.py`) saves that block each time the status line refreshes,
-which happens after every reply. It then shows your own status line, or a compact default
-line.
+1. **Claude Code's own usage cache**, the `cachedUsageUtilization` entry in `~/.claude.json`.
+   This works in every app, including the VS Code extension. When the entry is over a minute
+   old, the `PreToolUse` hook refreshes it by running `claude -p /usage`. That is a local
+   command: it makes no model call and uses none of your plan. It adds about 2 seconds to one
+   tool call per minute. The plugin never reads your login credentials.
+2. **The status line**, if you ran `/continuous-claude:setup`. Claude Code sends usage to the
+   status line command after every reply, and the bridge script (`statusline.py`) saves it.
+   It then shows your own status line, or a compact default line. Only terminal sessions run it.
 
 ### Pausing
 
@@ -200,8 +202,8 @@ project.
 
 ### Hitting the hard limit
 
-If the limit is reached before the threshold check catches it, for example because the
-bridge isn't installed or one huge reply jumped past 95%, a `StopFailure` hook on `rate_limit`
+If the limit is reached before the threshold check catches it, for example because usage
+couldn't be read or one huge reply jumped past 95%, a `StopFailure` hook on `rate_limit`
 takes over. It reads the reset time from the limit message where it can (formats like
 `resets 3pm` and `…|1738425600`), falls back to the last usage snapshot, and otherwise retries
 after `unknown_reset_retry_minutes`. That turn has already failed, so Claude can't write a
@@ -230,6 +232,7 @@ if you set `CLAUDE_CONFIG_DIR`, or `$CONTINUOUS_CLAUDE_HOME` if you set that.
 | File | Contents |
 | - | - |
 | `usage.json` | Latest usage snapshot from the status line |
+| `refresh.stamp` | When usage was last refreshed |
 | `pause.json` | The current pause and the sessions it covers |
 | `checkpoints/<session>.md` | Each paused session's checkpoint |
 | `events.log` | One line per pause, checkpoint and resume |
@@ -270,13 +273,14 @@ on macOS or Linux.
 
 Read these before relying on the plugin:
 
-- **The 95% pause needs a Claude subscription and an interactive session.** Claude Code sends
-  `rate_limits` to the status line only for Pro, Max and Ultra logins, and only after the
-  first reply of a session. API-key users and headless `claude -p` runs don't get it, so for
-  them only the hard-limit fallback applies.
-- **It can overshoot.** Usage is updated after each reply, so a single very large reply can
-  go from below the threshold to past it. The 95% default leaves room for that and for the
-  checkpoint reply. Lower the threshold if you run very long turns.
+- **The 95% pause needs a Claude subscription.** Plan usage exists only for Pro, Max and Ultra
+  logins. For API-key users only the hard-limit fallback applies.
+- **The usage cache is internal to Claude Code**, so an update could change it. If that
+  happens, usage comes only from the status line, and `status` shows nothing without it.
+- **It can overshoot.** Usage is checked about once a minute, before tool calls, so one very
+  large reply, or many subagents at once, can go from below the threshold to past it. The 95% default leaves room for that and for the
+  checkpoint reply. Lower the threshold if you run very long turns or many
+  subagents.
 - **Checkpoints depend on Claude following the request.** The hooks block tools, ask for a
   checkpoint and save the last reply either way. After a hard-limit stop there's no
   checkpoint, only the conversation itself.
@@ -300,8 +304,8 @@ Read these before relying on the plugin:
 
 | Symptom | What to check |
 | - | - |
-| `status` says nothing has been recorded yet | Run `/continuous-claude:setup`, send one message, then check again. API-key logins never report usage. |
-| `status` says the bridge isn't installed | Something else replaced the `statusLine` setting. Run setup again. |
+| `status` says nothing has been recorded yet | Make sure `claude` is on your `PATH`, then look for `ERROR usage refresh` in `events.log`. API-key logins never report usage. |
+| `status` says the bridge isn't installed | Only the terminal status line needs it; the pause works without it. Run setup to add it. |
 | A session stayed paused after the reset | Type any prompt, or run `/continuous-claude:resume-now`. Plugin monitors may be off in your Claude Code version. |
 | A pause started that you didn't expect | Run `/continuous-claude:status` to see which limit triggered it, then raise `threshold` or narrow `windows`. |
 | Hooks seem to do nothing | Make sure `python3 --version` works in the shell Claude Code uses. |

@@ -38,6 +38,12 @@ def default_settings_path():
 
 def python_cmd():
     exe = sys.executable or "python3"
+    if os.name == "nt":
+        # Claude Code may run the command through Git Bash, which drops
+        # unquoted backslashes, or PowerShell, which won't run a quoted path.
+        exe = exe.replace("\\", "/")
+        if " " in exe:
+            exe = next((n for n in ("python3", "python") if shutil.which(n)), exe)
     return '"%s"' % exe if " " in exe else exe
 
 
@@ -48,7 +54,11 @@ def cmd_status(args):
     now = time.time()
     print("State directory: %s" % cc.state_dir())
     print("Threshold: %.0f%% on %s" % (cfg["threshold"], ", ".join(cfg["windows"])))
-    snap = cc.read_json(cc.path("usage.json"))
+    try:
+        cc.refresh_usage()
+    except Exception as e:
+        print("Couldn't refresh usage: %r" % (e,))
+    snap = cc.current_usage()
     if snap:
         age = now - float(snap.get("updated_at") or 0)
         print("Usage (recorded %s ago):" % cc.fmt_delta(age))
@@ -57,8 +67,8 @@ def cmd_status(args):
                 print("  %-11s %5s%%  resets %s" % (
                     name, w.get("used_percentage"), cc.fmt_time(w.get("resets_at"))))
     else:
-        print("Usage: nothing recorded yet. Run `ccctl.py setup` so the status line can record "
-              "it (needs a Pro, Max or Ultra login; usage appears after the first reply).")
+        print("Usage: nothing recorded yet, so the early pause can't work. It needs a Pro, Max or "
+              "Ultra login and the `claude` command; see events.log for refresh errors.")
     pause = cc.load_pause()
     if cc.pause_active(pause, now):
         print("PAUSED (%s). Resumes %s (in %s)." % (
@@ -74,7 +84,7 @@ def cmd_status(args):
                                        "  (checkpoint saved)" if rec.get("checkpoint_saved") else ""))
     sl = (cc.read_json(default_settings_path()) or {}).get("statusLine") or {}
     hooked = "statusline.py" in str(sl.get("command") or "")
-    print("Status line bridge: %s" % ("installed" if hooked else "NOT installed (run setup)"))
+    print("Status line bridge: %s" % ("installed" if hooked else "NOT installed (optional; run setup)"))
 
 
 def cmd_setup(args):
@@ -84,7 +94,8 @@ def cmd_setup(args):
     for name in ("statusline.py", "cc_common.py"):
         shutil.copy2(os.path.join(HERE, name), os.path.join(dest, name))
     bridge = os.path.join(dest, "statusline.py")
-    command = "%s %s" % (python_cmd(), shlex.quote(bridge) if os.name != "nt" else '"%s"' % bridge)
+    command = "%s %s" % (python_cmd(), shlex.quote(bridge) if os.name != "nt"
+                         else '"%s"' % bridge.replace("\\", "/"))
 
     settings = cc.read_json(settings_path)
     if settings is None:
@@ -139,7 +150,7 @@ def cmd_pause(args):
     if args.minutes:
         resets = now + args.minutes * 60 - cfg["resume_buffer_seconds"]
     else:
-        snap = cc.read_json(cc.path("usage.json")) or {}
+        snap = cc.current_usage() or {}
         five = (snap.get("rate_limits") or {}).get("five_hour") or {}
         try:
             r = float(five.get("resets_at"))
