@@ -691,8 +691,8 @@ class ContinuousClaudeTests(unittest.TestCase):
         for text, minutes in (
                 ("API Error: Server is temporarily limiting requests (not your usage limit) \u00b7 Error", 30),
                 ("API Error: Request rejected (429) \u00b7 Error", 30), ("You've hit your monthly spend limit", 30),
-                (limit_message("Opus", 7200), 122), (limit_message("fast", 7200), 122)):
-            self.refused(text)
+                ("Opus", 122), ("fast", 122)):
+            self.refused(limit_message(text, 7200) if minutes == 122 else text)
             self.assertEqual(self.e.hook("PreToolUse", self.OTHER).stdout, "", text)
             ends = cc.pause_for("sess-A", self.e.pause())["resume_at"]
             self.assertAlmostEqual(ends, time.time() + minutes * 60, delta=65, msg=text)
@@ -1772,9 +1772,11 @@ class ContinuousClaudeTests(unittest.TestCase):
         self._pause_with_checkpoint()
         self.e.set_resume_in_past()
         w = self.e.start("ccctl.py", ["watch", "--dry-run", "--grace", "0", "--poll", "0.1"])
-        time.sleep(1)
+        while b"Resuming sess-A" not in w.stdout.readline():
+            self.assertIsNone(w.poll())
+        time.sleep(0.6)
         w.kill()
-        self.assertEqual(w.communicate()[0].count(b"Resuming sess-A"), 1)
+        self.assertNotIn(b"Resuming sess-A", w.communicate()[0])
 
     def test_watcher_waits_for_grace_period(self):
         self._pause_with_checkpoint()
@@ -1991,12 +1993,12 @@ class CachedUsageTests(unittest.TestCase):
     def test_slow_refresh_counts_for_the_next_tool_call(self):
         # On a busy computer it can take longer than a tool call should have to wait.
         self.write_cache(40, age=600)
-        self.fake_refresh_to(97, after=2.5)
+        self.fake_refresh_to(97, after=4)
         start = time.time()
         self.assertEqual(self.tool(extra_env={"CONTINUOUS_CLAUDE_REFRESH_TIMEOUT": "0.5"}).stdout, "")
-        self.assertLess(time.time() - start, 2.4)
+        self.assertLess(time.time() - start, 3.9)
         state = os.path.join(self.config, ".claude.json")
-        self.e.wait_for(lambda: (cc.read_cached_usage(cc.read_json(state) or {}) or {}).get("updated_at", 0) > start - 60)
+        self.e.wait_for(lambda: (cc.read_cached_usage(cc.read_json(state) or {}) or {}).get("updated_at", 0) > start - 60, 20)
         self.assertIn("5-hour usage is at 97%", self.tool().stdout)
         self.assertEqual(self.call_count(), 1)
 
@@ -2087,6 +2089,13 @@ class CachedUsageTests(unittest.TestCase):
         self.e.hook("Stop", {"last_assistant_message": "CONTINUOUS-CLAUDE CHECKPOINT\nGoal: X"})
         time.sleep(0.05)  # readings from before the pause don't count
 
+    def write_and_wait(self, waiter, write):
+        """Write a reading, and wait until the waiting hook has taken it in. That must not wake the session."""
+        before = time.time() - 0.01
+        write()
+        self.e.wait_for(lambda: (self.e.pause() or {}).get("read_at", 0) > before)
+        self.still_waits(waiter, 0.3)
+
     def still_waits(self, waiter, seconds=0.8):
         time.sleep(seconds)
         self.assertIsNone(waiter.poll())
@@ -2128,7 +2137,7 @@ class CachedUsageTests(unittest.TestCase):
         self.assertEqual(self.call_count(), 1)
         self.e.close(w)
         w = self.e.waiter(extra_env={"CONTINUOUS_CLAUDE_RECHECK": "0.5"})
-        self.e.wait_for(lambda: self.call_count() > 2)
+        self.e.wait_for(lambda: self.call_count() > 2, 30)
         self.assertIsNone(w.poll())
 
     def test_session_opened_after_an_early_reset_goes_on(self):
@@ -2243,9 +2252,8 @@ class CachedUsageTests(unittest.TestCase):
         self.write_cache(90)
         self.e.hook("StopFailure", {"error": "rate_limit", "last_assistant_message": "limit reached|%d" % (time.time() + 1800)})
         w = self.e.waiter("StopFailure", error="rate_limit")
-        time.sleep(0.3)
-        self.write_cache(100)
-        self.still_waits(w)
+        time.sleep(0.05)
+        self.write_and_wait(w, lambda: self.write_cache(100))
         self.write_cache(0)
         self.assertEqual(self.e.finish(w).returncode, 2)
 
@@ -2280,10 +2288,7 @@ class CachedUsageTests(unittest.TestCase):
         w = hit_the_limit()
         write(0)
         self.still_waits(w)  # so the reading says nothing about this limit, and waking would go on for ever
-        written = time.time() - 0.01
-        write(100)
-        self.e.wait_for(lambda: (self.e.pause() or {}).get("read_at", 0) > written)
-        self.still_waits(w)
+        self.write_and_wait(w, lambda: write(100))
         write(0)
         self.assertEqual(self.e.finish(w).returncode, 2, "now it does")
 

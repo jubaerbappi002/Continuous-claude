@@ -37,7 +37,18 @@ jobs:
             python -m json.tool "$f" > /dev/null && echo "ok  $f"
           done
       - name: Run the tests
-        run: python tests/test_continuous_claude.py -v
+        shell: bash
+        run: python tests/test_continuous_claude.py -v 2>&1 | tee tests.log
+      - name: Name the tests that failed
+        if: failure()
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import re
+          log = open("tests.log", encoding="utf-8", errors="replace").read()
+          for name, text in re.findall(r"^(?:FAIL|ERROR): (\w+).*?\n-{70}\n(.*?)\n\n", log, re.M | re.S):
+              print("::error title=%s::%s" % (name, text.replace("%", "%25").replace("\n", "%0A")))
+          EOF
 
   real:
     name: Pause and resume in the real Claude Code
