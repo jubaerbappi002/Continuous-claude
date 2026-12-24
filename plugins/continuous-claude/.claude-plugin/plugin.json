@@ -1,8 +1,8 @@
 {
   "name": "continuous-claude",
   "displayName": "Continuous Claude",
-  "version": "1.1.0",
-  "description": "Pauses Claude Code cleanly when usage reaches a threshold (default 95%), saves a checkpoint, and resumes the work when the limit resets.",
+  "version": "1.2.0",
+  "description": "Pauses Claude Code cleanly when usage reaches a threshold (default 95%), saves a checkpoint, and resumes the work by itself when the limit resets.",
   "author": {
     "name": "Jubayer"
   },
@@ -38,12 +38,6 @@
       "default": 120,
       "min": 0,
       "max": 3600
-    },
-    "block_prompts_while_paused": {
-      "type": "boolean",
-      "title": "Hold new prompts while paused",
-      "description": "Refuse prompts typed into a paused session. Continuous Claude's own commands always get through.",
-      "default": true
     },
     "unknown_reset_retry_minutes": {
       "type": "number",

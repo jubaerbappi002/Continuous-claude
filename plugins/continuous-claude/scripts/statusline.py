@@ -3,13 +3,13 @@
 
 Claude Code sends the status line command a JSON payload that includes
 `rate_limits` (5-hour and 7-day usage percentage and reset time) for Pro,
-Max and Ultra subscribers. This is the only place Claude Code exposes that
-data, so this script records it for the hooks, then either runs your own
-status line command (saved by `ccctl.py setup`) with the same input, or
-prints a compact default line.
+Max and Ultra subscribers. This script records them for the hooks, then either
+runs your own status line command (saved by `ccctl.py setup`) with the same
+input, or prints a compact default line.
 
 `ccctl.py setup` copies this file and cc_common.py into the state directory
-so the status line keeps working when the plugin updates.
+so the status line keeps working when the plugin updates. The Stop hook brings
+the copies up to date.
 """
 
 import json
@@ -35,7 +35,7 @@ def default_line(data, cfg):
         w = rl.get(key) or {}
         if w.get("used_percentage") is not None:
             parts.append("%s %d%%" % (label, int(float(w["used_percentage"]))))
-    pause = cc.load_pause()
+    pause = cc.pause_for(data.get("session_id"), cc.load_pause())
     if cc.pause_active(pause):
         parts.append("PAUSED until %s" % cc.fmt_time(pause.get("resume_at")))
     elif rl:
@@ -44,9 +44,10 @@ def default_line(data, cfg):
 
 
 def main():
-    raw = sys.stdin.read()
+    # Bytes, because Python would assume another encoding than UTF-8 on Windows.
+    raw = sys.stdin.buffer.read()
     try:
-        data = json.loads(raw) if raw.strip() else {}
+        data = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}
     except ValueError:
         data = {}
     try:
@@ -57,16 +58,16 @@ def main():
     wrapped = cfg.get("wrapped_statusline")
     if wrapped:
         try:
-            out = subprocess.run(wrapped, shell=True, input=raw, capture_output=True,
-                                 text=True, timeout=10)
-            sys.stdout.write(out.stdout)
+            out = subprocess.run(wrapped, shell=True, input=raw, capture_output=True, timeout=10)
+            sys.stdout.buffer.write(out.stdout)
             return
         except Exception as e:
             cc.log_event("ERROR wrapped statusline: %r" % (e,))
     try:
-        sys.stdout.write(default_line(data, cfg) + "\n")
+        line = default_line(data, cfg)
     except Exception:
-        sys.stdout.write("continuous-claude\n")
+        line = "continuous-claude"
+    sys.stdout.buffer.write((line + "\n").encode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

@@ -2,19 +2,42 @@
   "description": "Continuous Claude: pause at the usage threshold, capture a checkpoint, resume after reset",
   "hooks": {
     "PreToolUse": [
-      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "pretooluse"], "timeout": 20 } ] }
+      { "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "pretooluse"], "timeout": 691200 }
+      ] }
     ],
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "stop"], "timeout": 10 } ] }
+      { "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "stop"], "timeout": 10 },
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "wait"], "asyncRewake": true, "timeout": 691200 }
+      ] }
     ],
     "StopFailure": [
-      { "matcher": "rate_limit", "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "stopfailure"], "timeout": 10 } ] }
+      { "matcher": "rate_limit", "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "stopfailure"], "timeout": 10 }
+      ] },
+      { "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "wait"], "asyncRewake": true, "timeout": 691200 }
+      ] }
     ],
     "SessionStart": [
-      { "matcher": "startup|resume|compact", "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "sessionstart"], "timeout": 10 } ] }
+      { "matcher": "resume|clear|fork", "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "sessionstart"], "timeout": 10 }
+      ] },
+      { "matcher": "resume", "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "wait"], "asyncRewake": true, "timeout": 691200 }
+      ] }
+    ],
+    "SessionEnd": [
+      { "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "sessionend"], "timeout": 10 }
+      ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "userpromptsubmit"], "timeout": 10 } ] }
+      { "hooks": [
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "userpromptsubmit"], "timeout": 10 },
+        { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/hook.py", "wait"], "asyncRewake": true, "timeout": 691200 }
+      ] }
     ]
   }
 }

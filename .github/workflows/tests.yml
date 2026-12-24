@@ -22,21 +22,37 @@ jobs:
           - { os: ubuntu-latest, python: "3.12" }
           - { os: ubuntu-latest, python: "3.13" }
           - { os: macos-latest, python: "3.12" }
+          - { os: windows-latest, python: "3.12" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
       - name: Check the JSON files parse
+        shell: bash
         run: |
           for f in .claude-plugin/marketplace.json \
                    plugins/continuous-claude/.claude-plugin/plugin.json \
-                   plugins/continuous-claude/hooks/hooks.json \
-                   plugins/continuous-claude/monitors/monitors.json; do
+                   plugins/continuous-claude/hooks/hooks.json; do
             python -m json.tool "$f" > /dev/null && echo "ok  $f"
           done
       - name: Run the tests
         run: python tests/test_continuous_claude.py -v
+
+  real:
+    name: Pause and resume in the real Claude Code
+    runs-on: ubuntu-latest
+    # It uses the newest Claude Code, so it can fail without a change here.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Run the tests
+        run: python3 tests/test_real_claude_code.py -v
 
   validate:
     name: Validate with Claude Code

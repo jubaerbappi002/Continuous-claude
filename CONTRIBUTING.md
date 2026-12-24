@@ -5,8 +5,8 @@ requests are all welcome.
 
 ## The most useful thing you can do
 
-The plugin has been tested with simulated Claude Code inputs but not yet through a full
-pause-and-resume cycle against a live model. If you run it and hit your limit, please
+The plugin's pause and resume have been tested with the real Claude Code, but only with pauses
+of up to 50 minutes. If you run it and hit your real limit, please
 [open an issue](https://github.com/jubaerbappi002/Continuous-claude/issues/new/choose) saying what happened, even if everything worked.
 Include your Claude Code version (`claude --version`), your plan, your OS, and the relevant
 lines from `~/.claude/continuous-claude/events.log`.
@@ -29,6 +29,7 @@ lines from `~/.claude/continuous-claude/events.log`.
 git clone https://github.com/jubaerbappi002/Continuous-claude.git
 cd Continuous-claude
 python3 tests/test_continuous_claude.py -v
+python3 tests/test_real_claude_code.py -v     # needs Claude Code, but no login
 ```
 
 To try your copy inside Claude Code without installing it:
@@ -54,7 +55,7 @@ The warning that the name reads like one of Anthropic's own plugins is expected.
 
 1. Open an issue first for anything larger than a small fix, so we can agree on the approach.
 2. Add or update a test in `tests/test_continuous_claude.py` for any behaviour change.
-3. Make sure the tests pass locally. CI runs them on Linux and macOS.
+3. Make sure the tests pass locally. CI runs them on Linux, macOS and Windows.
 4. Add a line under **Unreleased** in `CHANGELOG.md`.
 5. If you change a version, bump it in `plugins/continuous-claude/.claude-plugin/plugin.json`.
 
